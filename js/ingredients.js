@@ -30,7 +30,10 @@ export const INGREDIENTS = [
     ['halloumi','Halloumi','g'],['tofu','Firm tofu','g'],['gnocchi','Gnocchi','g'],['pastry','Puff pastry','roll'],
   ]),
   ...def('super', 'Bread & wraps', [['wraps','Tortilla wraps','pcs'],['pitta','Pitta breads','pcs'],['bread','Bread','slice']]),
-  ...def('super', 'Freezer', [['peas','Frozen peas','g']]),
+  ...def('super', 'Freezer', [
+    ['peas','Frozen peas','g'],['veggiesausage','Vegan sausages','pcs'],['soyburger','Soy burger patties','pcs'],
+    ['quornmince','Quorn mince (vegetarian)','g'],['veganmince','Vegan mince','g'],
+  ]),
   ...def('super', 'Seasoning & oils', [
     ['oil','Olive oil','tbsp'],['stock','Low-salt vegetable stock cubes','pcs'],['soysauce','Reduced-salt soy sauce','tbsp'],
     ['cumin','Ground cumin','tsp'],['paprika','Sweet paprika','tsp'],['currymild','Mild curry powder','tsp'],['oregano','Dried oregano','tsp'],['cinnamon','Cinnamon','tsp'],

@@ -30,6 +30,12 @@ test('every built-in recipe has a description of at most two sentences', () => {
   }
 });
 
+test('at least half the built-in recipes include a meat substitute', () => {
+  const substitutes = new Set(['veggiesausage', 'soyburger', 'quornmince', 'veganmince']);
+  const count = RECIPES.filter((r) => Object.keys(r.ingredients).some((id) => substitutes.has(id))).length;
+  assert.ok(count >= Math.ceil(RECIPES.length / 2), `${count} of ${RECIPES.length} recipes use a meat substitute`);
+});
+
 test('portions scale with settings', () => {
   assert.equal(core.scaleFactor(core.DEFAULT_SETTINGS), 1);
   assert.equal(core.scaleFactor({ adults: 2, children: 2, childPortion: 1 }), 4 / 3);
@@ -74,6 +80,7 @@ test('monthly totals include empty months and split vouchers from bank', () => {
 test('obvious meat is rejected', () => {
   assert.equal(core.looksNonVegetarian(['Rice', 'Chicken thighs']), 'Chicken thighs');
   assert.equal(core.looksNonVegetarian(['Vegan sausages', 'Chickpeas']), undefined);
+  assert.equal(core.looksNonVegetarian(['Quorn mince (vegetarian)', 'Soy burger patties', 'Vegan mince']), undefined);
 });
 
 test('two devices sync through a shared backend', async () => {
