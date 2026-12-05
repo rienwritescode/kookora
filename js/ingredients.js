@@ -10,8 +10,10 @@ export const INGREDIENTS = [
     ['mushroom','Mushrooms','g'],['aubergine','Aubergines','pcs'],['squash','Butternut squash','g'],['cucumber','Cucumbers','pcs'],
     ['lettuce','Lettuce','pcs'],['springonion','Spring onions','pcs'],['greenbean','Green beans','g'],['celery','Celery','stalk'],
     ['ginger','Fresh ginger','cm'],
+    ['kale','Kale','g'],['sprouts','Brussels sprouts','g'],['parsnip','Parsnips','pcs'],['celeriac','Celeriac','g'],
+    ['chicory','Chicory','pcs'],['redcabbage','Red cabbage','g'],['beetroot','Cooked beetroot','g'],
   ]),
-  ...def('market', 'Fruit & herbs', [['lemon','Lemons','pcs'],['lime','Limes','pcs'],['avocado','Avocados','pcs'],['basil','Fresh basil','bunch'],['coriander','Fresh coriander','bunch']]),
+  ...def('market', 'Fruit & herbs', [['lemon','Lemons','pcs'],['lime','Limes','pcs'],['avocado','Avocados','pcs'],['apple','Apples','pcs'],['basil','Fresh basil','bunch'],['coriander','Fresh coriander','bunch']]),
   ...def('super', 'Tins & jars', [
     ['tomatotin','Chopped tomatoes (400 g)','tin'],['passata','Passata','ml'],['coconutmilk','Coconut milk (400 ml)','tin'],
     ['chickpeas','Chickpeas (400 g)','tin'],['kidneybeans','Kidney beans (400 g)','tin'],['blackbeans','Black beans (400 g)','tin'],

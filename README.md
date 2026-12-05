@@ -15,6 +15,9 @@ Weekly vegetarian and vegan meal planning, pantry stock, two shopping lists (mar
 
 First time only: enter what is already at home under **Pantry**.
 
+## Seasons
+The app uses today's date to show what is in season in Belgium, and the dinner dates to favour seasonal recipes. Out-of-season produce is flagged, not banned. The recipe collection includes a set of winter dishes. Edit the months in `js/season.js`.
+
 ## Run locally
     npm start        # then open http://localhost:8000
     npm test

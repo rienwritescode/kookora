@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as core from '../js/core.js';
+import * as season from '../js/season.js';
 import { RECIPES } from '../js/recipes.js';
 import { INGREDIENTS } from '../js/ingredients.js';
 import { createStore } from '../js/store.js';
@@ -18,6 +19,14 @@ test('recipes are well formed, balanced and chilli-free', () => {
     if (r.diet === 'vegan') assert.ok(!Object.keys(r.ingredients).some((i) => animal.includes(i)), `${r.id} not vegan`);
     assert.ok(!/chilli(?! )/i.test(r.name));
     assert.ok(core.recipeTimes(r).onDay > 0);
+  }
+});
+
+test('every built-in recipe has a description of at most two sentences', () => {
+  for (const r of RECIPES) {
+    assert.ok(r.description?.trim(), `${r.id}: missing description`);
+    const sentences = r.description.match(/[.!?](?:\s|$)/g) ?? [];
+    assert.ok(sentences.length <= 2, `${r.id}: description has more than two sentences`);
   }
 });
 
@@ -120,4 +129,27 @@ test('typed ingredient lines are understood', () => {
   assert.ok(p('2 rice').error);
   assert.ok(p('salt').error);
   for (const i of INGREDIENTS) assert.equal(p(`1 ${i.unit === 'pcs' ? '' : i.unit} ${i.name}`).ing?.id, i.id, i.name);
+});
+
+test('seasons follow the date, wrap over new year, and steer the week', () => {
+  assert.equal(season.monthOf('2026-12-05'), 12);
+  assert.equal(season.inSeason('squash', 1), true);
+  assert.equal(season.inSeason('courgette', 12), false);
+  assert.equal(season.inSeason('lemon', 12), null);
+  for (const id of Object.keys(season.SEASONS)) assert.ok(ing[id], id);
+  assert.ok(season.produceFor(12).fruit.includes('Apples'));
+  let seed = 1;
+  const rng = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  const outCount = (month) => {
+    let n = 0;
+    for (let i = 0; i < 100; i++) for (const r of core.pickRecipes(RECIPES, 7, { month, rng })) n += season.seasonOf(r, 12).out.length;
+    return n;
+  };
+  assert.ok(outCount(12) < outCount(undefined) * 0.8);
+});
+
+test('there are at least a week of dinners with nothing out of season in each winter month', () => {
+  for (const month of [12, 1, 2]) {
+    assert.ok(RECIPES.filter((r) => !season.seasonOf(r, month).out.length).length >= 7, `month ${month}`);
+  }
 });

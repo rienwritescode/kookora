@@ -1,4 +1,6 @@
 // Pure logic: no DOM, no storage. Money is always in integer cents.
+import { seasonOf } from './season.js';
+
 export const DEFAULT_SETTINGS = { adults: 2, children: 2, childPortion: 0.5, dinners: 7 };
 const BASE_PORTIONS = 3;
 const WHOLE = new Set(['pcs','tin','clove','stalk','bunch','roll','slice','cm']);
@@ -46,21 +48,23 @@ export function shoppingList(need, stock, ingredientsById) {
   return lists;
 }
 
-function score(r, chosen, stock, recent, rng) {
+function score(r, chosen, stock, recent, rng, month) {
   const ids = Object.keys(r.ingredients);
   const inStock = ids.filter((i) => stock[i] > 0).length / ids.length;
   const same = (k) => chosen.filter((c) => c[k] === r[k]).length;
-  return rng() + inStock * 0.8 - (recent.includes(r.id) ? 1 : 0) - same('carb') * 0.45 - same('protein') * 0.45;
+  const season = month ? seasonOf(r, month) : { out: [], peak: [] };
+  const seasonal = season.peak.length * 0.25 - season.out.length * 0.4;
+  return rng() + seasonal + inStock * 0.8 - (recent.includes(r.id) ? 1 : 0) - same('carb') * 0.45 - same('protein') * 0.45;
 }
 
 /** Pick `count` different recipes, favouring stock use and variety. */
-export function pickRecipes(recipes, count, { stock = {}, recent = [], keep = [], exclude = [], rng = Math.random } = {}) {
+export function pickRecipes(recipes, count, { stock = {}, recent = [], keep = [], exclude = [], month, rng = Math.random } = {}) {
   const chosen = [...keep];
   const out = [];
   while (out.length < count) {
     const pool = recipes.filter((r) => !chosen.some((c) => c.id === r.id) && !exclude.includes(r.id));
     if (!pool.length) break;
-    const best = pool.map((r) => [score(r, chosen, stock, recent, rng), r]).sort((a, b) => b[0] - a[0])[0][1];
+    const best = pool.map((r) => [score(r, chosen, stock, recent, rng, month), r]).sort((a, b) => b[0] - a[0])[0][1];
     chosen.push(best);
     out.push(best);
   }

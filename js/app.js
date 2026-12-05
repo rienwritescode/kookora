@@ -2,6 +2,7 @@ import config from '../config.js';
 import { INGREDIENTS } from './ingredients.js';
 import { RECIPES } from './recipes.js';
 import * as core from './core.js';
+import { inSeason, monthOf, produceFor, seasonOf } from './season.js';
 import { createStore } from './store.js';
 
 const store = createStore({ storage: localStorage, config, onChange: (from) => {
@@ -11,7 +12,7 @@ const store = createStore({ storage: localStorage, config, onChange: (from) => {
 const view = document.getElementById('view');
 const TABS = [['week', 'Week'], ['check', 'Stock check'], ['shop', 'Shopping'], ['recipes', 'Recipes'], ['pantry', 'Pantry'], ['spend', 'Spend'], ['more', 'Settings']];
 let tab = 'week';
-const EMPTY_DRAFT = { id: '', name: '', diet: 'vegetarian', carb: '', protein: '', ingredients: '', aheadText: '', aheadMin: '', cookText: '', cookMin: '', spice: 'Chilli flakes on the adult plates.' };
+const EMPTY_DRAFT = { id: '', name: '', description: '', diet: 'vegetarian', carb: '', protein: '', ingredients: '', aheadText: '', aheadMin: '', cookText: '', cookMin: '', spice: 'Chilli flakes on the adult plates.' };
 let draft = { ...EMPTY_DRAFT };
 let newKinds = {}; // shop choice for ingredients the app does not know yet
 const KINDS = {
@@ -55,6 +56,17 @@ function toast(msg) {
   clearTimeout(t.timer); t.timer = setTimeout(() => t.classList.remove('show'), 3500);
 }
 
+const monthName = (m) => new Date(2000, m - 1, 1).toLocaleDateString('en-GB', { month: 'long' });
+
+function seasonCard() {
+  const month = monthOf(iso(new Date()));
+  const now = produceFor(month);
+  const chips = (list) => list.map((n) => `<button data-act="addproduce" data-name="${esc(n)}">+ ${esc(n)}</button>`).join('');
+  return `<div class="card"><details data-season><summary>In season in Belgium in ${monthName(month)}</summary>
+    <h3>Vegetables</h3><p class="muted">${esc(now.veg.join(', '))}</p>
+    <h3>Fruit</h3>${now.fruit.length ? `<p class="muted">Tap to add to the market list.</p><div class="row">${chips(now.fruit)}</div>` : '<p class="muted">No local fruit in season this month.</p>'}</details></div>`;
+}
+
 function balanceCard() {
   const b = balance();
   return `<div class="card"><div class="muted">Meal vouchers available</div><div class="balance ${b < 0 ? 'neg' : ''}">${euro(b)}</div></div>`;
@@ -71,7 +83,7 @@ const views = {
       <label>Dinners<input class="num" type="number" name="count" min="1" max="7" value="${s.dinners}"></label>
       <button class="primary">${p ? 'Generate a new week' : 'Generate my week'}</button></form>
       <p class="muted">Portions for ${s.adults} adults and ${s.children} children (a child counts as ${s.childPortion} adult). Change this in Settings.</p></div>`;
-    if (!p) return `<h2>Plan the week</h2>${generator}`;
+    if (!p) return `<h2>Plan the week</h2>${seasonCard()}${generator}`;
     const cards = p.dinners.map((d, i) => {
       const r = byId[d.recipeId];
       if (!r) return '';
@@ -86,9 +98,10 @@ const views = {
       const ahead = r.prep.filter((x) => x.ahead);
       const later = r.prep.filter((x) => !x.ahead);
       return `<article class="card"><div class="muted">${dayName(d.date)}</div>
-        <h3 class="${d.cooked ? 'done' : ''}">${esc(r.name)}</h3>
+        <h3 class="${d.cooked ? 'done' : ''}">${esc(r.name)}</h3>${r.description ? `<p class="muted recipe-description">${esc(r.description)}</p>` : ''}
         <div><span class="chip">${r.diet}</span>${d.double ? '<span class="chip ahead">Double batch</span>' : ''}${t.ahead ? `<span class="chip ahead">Prep ahead ${t.ahead} min</span>` : ''}<span class="chip">At dinner ${t.onDay} min</span><span class="chip">Total ${t.total} min</span></div>
         <div class="muted">Carb: ${esc(r.carb)} · Protein: ${esc(r.protein)} · Veg: ${esc(vegNames(r, ing))}</div>
+        ${seasonNote(r, monthOf(d.date), ing)}
         <details><summary>Recipe</summary>
           <h4>Ingredients${d.double ? ' (double batch; cooking may take a little longer)' : ''}</h4><ul>${Object.entries(r.ingredients).map(([id, q]) => `<li>${fmt(core.roundUp(q * f, ing[id]?.unit), ing[id]?.unit)} ${esc(ing[id]?.name ?? id)}</li>`).join('')}</ul>
           ${ahead.length ? `<h4>Can be done in advance (${t.ahead} min)</h4><ol>${steps(ahead)}</ol>` : ''}
@@ -103,7 +116,7 @@ const views = {
           <select data-act="choose" data-i="${i}" aria-label="Choose another recipe"><option value="">Choose a recipe…</option>${allowed().map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select>`}
         </div></article>`;
     }).join('');
-    return `<h2>This week</h2>${cards}<p><button class="primary" data-act="go" data-tab="check">Next: check what’s in the house</button></p><h2>Start again</h2>${generator}`;
+    return `<h2>This week</h2>${seasonCard()}${cards}<p><button class="primary" data-act="go" data-tab="check">Next: check what’s in the house</button></p><h2>Start again</h2>${generator}`;
   },
 
   check() {
@@ -136,16 +149,24 @@ const views = {
     const open = plan() ? Object.keys(need()).filter((id) => stockMap()[id] > 0 && !store.get('check', checkId(id))).length : 0;
     const section = (shop, title) => {
       let group = '';
-      const items = lists[shop].map((x) => {
+      const shopItems = lists[shop];
+      const shopExtras = extras.filter((e) => e.shop === shop);
+      const allSelected = shopItems.length + shopExtras.length > 0
+        && shopItems.every((x) => store.get('tick', x.id))
+        && shopExtras.every((e) => e.done);
+      const items = shopItems.map((x) => {
         const head = x.group !== group ? `<div class="muted" style="margin-top:8px">${esc((group = x.group))}</div>` : '';
         const ticked = !!store.get('tick', x.id);
         return `${head}<div class="row"><input type="checkbox" data-act="tick" data-id="${esc(x.id)}" ${ticked ? 'checked' : ''} aria-label="In basket: ${esc(x.name)}">
-          <span class="grow ${ticked ? 'done' : ''}">${esc(x.name)} — <strong>${fmt(x.qty, x.unit)}</strong></span>
+          <span class="grow ${ticked ? 'done' : ''}">${esc(x.name)} — <strong>${fmt(x.qty, x.unit)}</strong>${inSeason(x.id, monthOf(iso(new Date()))) === false ? ' <span class="chip">out of season</span>' : ''}</span>
           <button data-act="have" data-id="${esc(x.id)}">Have it</button></div>`;
       }).join('');
-      const mine = extras.filter((e) => e.shop === shop).map((e) => `<div class="row"><input type="checkbox" data-act="tickextra" data-id="${e.id}" ${e.done ? 'checked' : ''} aria-label="In basket: ${esc(e.name)}">
+      const mine = shopExtras.map((e) => `<div class="row"><input type="checkbox" data-act="tickextra" data-id="${e.id}" ${e.done ? 'checked' : ''} aria-label="In basket: ${esc(e.name)}">
           <span class="grow ${e.done ? 'done' : ''}">${esc(e.name)}</span><button data-act="delextra" data-id="${e.id}">Remove</button></div>`).join('');
-      return `<h2>${title}</h2><div class="card">${items + mine || '<span class="muted">Nothing needed.</span>'}
+      const selectAll = shopItems.length + shopExtras.length
+        ? `<button data-act="selectall" data-shop="${shop}" aria-pressed="${allSelected}">${allSelected ? 'Deselect all' : 'Select all'}</button>`
+        : '';
+      return `<div class="row list-heading"><h2>${title}</h2>${selectAll}</div><div class="card">${items + mine || '<span class="muted">Nothing needed.</span>'}
         <form data-form="extra" data-shop="${shop}" class="row" style="margin-top:10px"><input class="grow" name="name" placeholder="Add another item" required><button>Add</button></form></div>`;
     };
     return `${balanceCard()}
@@ -175,7 +196,7 @@ const views = {
     const own = new Set(store.all('recipe').map((r) => r.id));
     const input = (name, label, extra = '') => `<label>${label}<input name="${name}" value="${esc(draft[name])}" ${extra}></label>`;
     const area = (name, label, rows, extra = '') => `<label>${label}<textarea name="${name}" rows="${rows}" ${extra}>${esc(draft[name])}</textarea></label>`;
-    const item = (r) => `<div class="card"><strong>${esc(r.name)}</strong>
+    const item = (r) => `<div class="card"><strong>${esc(r.name)}</strong>${r.description ? `<p class="muted recipe-description">${esc(r.description)}</p>` : ''}
       <div class="muted">${r.diet} · ${core.recipeTimes(r).total} min${own.has(r.id) ? ' · yours' : ''}${skipped.includes(r.id) ? ' · skipped this week' : ''}</div>
       <div class="row" style="margin-top:6px">${out.includes(r.id) ? `<button data-act="restore" data-id="${esc(r.id)}">Allow again</button>` : `<button data-act="veto" data-id="${esc(r.id)}">Children don’t like it</button>`}
       ${own.has(r.id) ? `<button data-act="editrecipe" data-id="${esc(r.id)}">Edit</button><button data-act="delrecipe" data-id="${esc(r.id)}">Delete</button>` : ''}</div></div>`;
@@ -183,6 +204,7 @@ const views = {
     const hidden = sorted.filter((r) => out.includes(r.id));
     return `<h2>${draft.id ? 'Edit recipe' : 'Add a recipe'}</h2><div class="card"><form data-form="recipe">
         ${input('name', 'Name', 'required')}
+        ${area('description', 'Short description (max 2 sentences)', 2, 'required maxlength="240" placeholder="Describe the dish in one or two sentences."')}
         <label>Diet<select name="diet">${['vegetarian', 'vegan'].map((d) => `<option ${draft.diet === d ? 'selected' : ''}>${d}</option>`).join('')}</select></label>
         ${input('carb', 'Carb', 'required placeholder="e.g. Rice"')}${input('protein', 'Protein', 'required placeholder="e.g. Tofu"')}
         ${area('ingredients', 'Ingredients, one per line, for 2 adults + 2 children', 7, 'required placeholder="250 g pasta&#10;1 tin chickpeas&#10;2 courgettes&#10;1 onion"')}
@@ -230,6 +252,12 @@ const views = {
   },
 };
 
+function seasonNote(r, month, ing) {
+  const { out, peak } = seasonOf(r, month);
+  const names = (ids) => esc(ids.map((id) => ing[id].name.toLowerCase()).join(', '));
+  return `${peak.length ? `<div class="muted">In season: ${names(peak)}</div>` : ''}${out.length ? `<div class="neg muted">Out of season: ${names(out)}</div>` : ''}`;
+}
+
 function vegNames(r, ing) {
   const veg = Object.keys(r.ingredients).filter((id) => (ing[id]?.group === 'Vegetables' && !['garlic', 'ginger', 'potato'].includes(id)) || ['peas', 'sweetcorn', 'passata', 'tomatotin'].includes(id));
   return veg.map((id) => ing[id].name.replace(/ \(.*\)/, '').toLowerCase()).join(', ');
@@ -272,7 +300,7 @@ function chart(data, series) {
 // ---------- actions ----------
 function generate(start, count) {
   const old = plan();
-  const chosen = core.pickRecipes(allowed(), count, { stock: stockMap(), recent: old ? old.dinners.map((d) => d.recipeId) : [] });
+  const chosen = core.pickRecipes(allowed(), count, { month: monthOf(start), stock: stockMap(), recent: old ? old.dinners.map((d) => d.recipeId) : [] });
   if (!chosen.length) { toast('No recipes available. Allow some again under Recipes.'); return false; }
   for (const c of store.all('check')) store.remove('check', c.id);
   for (const t of store.all('tick')) store.remove('tick', t.id);
@@ -283,17 +311,17 @@ function generate(start, count) {
 const savePlan = (changes) => store.put('plan', 'current', { ...plan(), ...changes });
 
 /** A suitable recipe that is not already in the week, vetoed or skipped. */
-function suggest(dinners, { exclude = [], double = false } = {}) {
+function suggest(dinners, { exclude = [], double = false, date } = {}) {
   const byId = recipesById();
   const keep = dinners.map((d) => byId[d.recipeId]).filter(Boolean);
   const pool = allowed().filter((r) => !(double && r.noDouble));
-  return core.pickRecipes(pool, 1, { stock: stockMap(), keep, exclude: [...(plan().skipped ?? []), ...exclude] })[0]?.id;
+  return core.pickRecipes(pool, 1, { month: monthOf(date), stock: stockMap(), keep, exclude: [...(plan().skipped ?? []), ...exclude] })[0]?.id;
 }
 
 function replaceDay(i) {
   const p = plan();
   const day = p.dinners[i];
-  const id = suggest(p.dinners, { exclude: [day.recipeId], double: day.double });
+  const id = suggest(p.dinners, { exclude: [day.recipeId], double: day.double, date: day.date });
   if (!id) { toast('No other recipe is available.'); return false; }
   savePlan({ dinners: core.setRecipe(p.dinners, i, id) });
   return true;
@@ -334,11 +362,18 @@ const actions = {
     });
     if (!stuck) toast('Won’t be suggested again. Undo under Recipes.');
   },
+  addproduce(el) {
+    const { name } = el.dataset;
+    if (store.all('extra').some((e) => e.name === name)) return toast(`${name} is already on the market list.`);
+    const id = uid();
+    store.put('extra', id, { id, name, shop: 'market', done: false });
+    toast(`${name} added to the market list.`);
+  },
   restore: (el) => store.remove('veto', el.dataset.id),
   double(el) {
     const i = Number(el.dataset.i);
     const p = plan();
-    const result = core.setDouble(p.dinners, i, !p.dinners[i].double, (list) => suggest(list));
+    const result = core.setDouble(p.dinners, i, !p.dinners[i].double, (list) => suggest(list, { date: p.dinners[i].date }));
     if (result.error) return toast(result.error);
     savePlan({ dinners: result.dinners });
   },
@@ -361,6 +396,20 @@ const actions = {
     store.put('check', checkId(id), { id: checkId(id), status, have, expected });
   },
   tick: (el) => (el.checked ? store.put('tick', el.dataset.id, { id: el.dataset.id }) : store.remove('tick', el.dataset.id)),
+  selectall(el) {
+    const shop = el.dataset.shop;
+    const items = core.shoppingList(need(), stockMap(), ingredients())[shop];
+    const extras = store.all('extra').filter((e) => e.shop === shop);
+    const allSelected = items.length + extras.length > 0
+      && items.every((x) => store.get('tick', x.id))
+      && extras.every((e) => e.done);
+    const select = !allSelected;
+    for (const x of items) {
+      if (select) store.put('tick', x.id, { id: x.id });
+      else store.remove('tick', x.id);
+    }
+    for (const e of extras) store.put('extra', e.id, { ...e, done: select });
+  },
   have(el) {
     const id = el.dataset.id;
     const qty = core.roundUp(need()[id], ingredients()[id].unit);
@@ -412,7 +461,7 @@ const actions = {
     const rest = [...r.prep.filter((x) => !x.ahead), ...r.cook];
     const total = (list) => list.reduce((t, x) => t + x.minutes, 0);
     draft = {
-      id: r.id, name: r.name, diet: r.diet, carb: r.carb, protein: r.protein, spice: r.spice,
+      id: r.id, name: r.name, description: r.description ?? '', diet: r.diet, carb: r.carb, protein: r.protein, spice: r.spice,
       ingredients: Object.entries(r.ingredients).map(([id, q]) => `${q}${ing[id].unit === 'pcs' ? '' : ` ${ing[id].unit}`} ${ing[id].name}`).join('\n'),
       aheadText: ahead.map((x) => x.text).join('\n'), aheadMin: total(ahead) || '',
       cookText: rest.map((x) => x.text).join('\n'), cookMin: total(rest),
@@ -459,6 +508,10 @@ const forms = {
   recipe() {
     const lines = draftLines();
     const fail = (message) => { toast(message); return false; };
+    const description = draft.description.trim();
+    const sentences = description.match(/[.!?](?=\s|$)/g) ?? [];
+    if (!description) return fail('Add a short description.');
+    if (sentences.length > 2) return fail('Keep the description to two sentences or fewer.');
     const error = lines.find((x) => x.error);
     if (error) return fail(error.error);
     if (!lines.length) return fail('Add the ingredients.');
@@ -494,7 +547,7 @@ const forms = {
     };
     const id = draft.id || `own-${uid()}`;
     store.put('recipe', id, {
-      id, name: draft.name.trim(), diet: draft.diet, carb: draft.carb.trim(), protein: draft.protein.trim(), spice: draft.spice.trim(),
+      id, name: draft.name.trim(), description, diet: draft.diet, carb: draft.carb.trim(), protein: draft.protein.trim(), spice: draft.spice.trim(),
       ingredients: quantities,
       prep: steps(draft.aheadText, Math.round(Number(draft.aheadMin)) || 0).map((s) => ({ ...s, ahead: true })),
       cook: steps(draft.cookText, Math.round(Number(draft.cookMin))),
@@ -532,7 +585,7 @@ document.addEventListener('click', (e) => {
   if (!el || el.matches('select, input:not([type=checkbox])')) return;
   const act = el.dataset.act;
   actions[act]?.(el);
-  if (!['export', 'copy', 'point', 'sync'].includes(act)) render();
+  if (!['export', 'copy', 'point', 'sync', 'addproduce'].includes(act)) render();
   scheduleSync();
 });
 document.addEventListener('change', (e) => {
