@@ -56,6 +56,24 @@ test('weekly pick has no duplicates and prefers fresh choices', () => {
   assert.ok(!week.some((r) => r.id === 'mild-dal'));
 });
 
+test('cooking and one thumbs up increase a recipe score without overpowering recency', () => {
+  const pair = RECIPES.slice(0, 2).map((r, i) => ({ ...r, id: `test-${i}`, carb: 'same', protein: 'same' }));
+  const pick = (options) => core.pickRecipes(pair, 1, { rng: () => 0, ...options })[0].id;
+  assert.equal(pick({ cookedCounts: { 'test-1': 1 } }), 'test-1');
+  assert.equal(pick({ cookedCounts: { 'test-0': 1000 }, thumbsUp: ['test-1'] }), 'test-1');
+  assert.equal(pick({ cookedCounts: { 'test-1': 1000 }, thumbsUp: ['test-1'], recent: ['test-1'] }), 'test-0');
+});
+
+test('remembered double portions fill two evenings with a leftover', () => {
+  const pair = RECIPES.slice(0, 2).map((r, i) => ({ ...r, id: `test-${i}`, carb: 'same', protein: 'same' }));
+  const dinners = core.pickDinners(pair, 3, { doubleIds: ['test-0'], rng: () => 0 });
+  assert.deepEqual(dinners, [
+    { recipeId: 'test-0', double: true },
+    { recipeId: 'test-0', leftover: true },
+    { recipeId: 'test-1' },
+  ]);
+});
+
 test('voucher balance replays top-ups, corrections and spends', () => {
   const ledger = [{ at: 1, type: 'topup', amount: 16000 }, { at: 3, type: 'set', amount: 10000 }, { at: 5, type: 'topup', amount: 500 }];
   const spend = (at, v) => ({ at, marketVoucher: 0, groceryVoucher: v });

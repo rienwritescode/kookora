@@ -38,11 +38,36 @@ const ingredients = () => Object.fromEntries([...INGREDIENTS, ...store.all('ingr
 const recipes = () => [...RECIPES, ...store.all('recipe')];
 const recipesById = () => Object.fromEntries(recipes().map((r) => [r.id, r]));
 const vetoed = () => store.all('veto').map((v) => v.id);
-const allowed = () => recipes().filter((r) => !vetoed().includes(r.id));
+const ratings = () => Object.fromEntries(store.all('rating').map((r) => [r.id, r.vote]));
+const allowed = () => {
+  const disliked = ratings();
+  return recipes().filter((r) => !vetoed().includes(r.id) && disliked[r.id] !== 'down');
+};
 const stockMap = () => Object.fromEntries(store.all('stock').map((s) => [s.id, s.qty]));
 const setStock = (id, qty) => (qty > 0.0001 ? store.put('stock', id, { id, qty: Math.round(qty * 100) / 100 }) : store.remove('stock', id));
 const plan = () => store.get('plan', 'current');
 const need = () => (plan() ? core.needs(plan().dinners, recipesById(), settings()) : {});
+function scoringOptions() {
+  const cooks = store.all('cook');
+  const cutoff = Date.now() - 21 * 24 * 60 * 60 * 1000;
+  const cookedCounts = {};
+  for (const c of cooks) cookedCounts[c.recipeId] = (cookedCounts[c.recipeId] || 0) + 1;
+  return {
+    cookedCounts,
+    thumbsUp: store.all('rating').filter((r) => r.vote === 'up').map((r) => r.id),
+    recent: [...new Set([
+      ...(plan()?.dinners.map((d) => d.recipeId) ?? []),
+      ...cooks.filter((c) => c.at >= cutoff).map((c) => c.recipeId),
+    ])],
+  };
+}
+const prefersDouble = (id) => !!store.get('doublePreference', id);
+function feedbackButtons(r) {
+  const vote = store.get('rating', r.id)?.vote;
+  return `<div class="row feedback"><span class="muted">How was it?</span>
+    <button data-act="feedback" data-id="${esc(r.id)}" data-vote="up" aria-pressed="${vote === 'up'}" class="${vote === 'up' ? 'on' : ''}">👍 Thumbs up</button>
+    <button data-act="feedback" data-id="${esc(r.id)}" data-vote="down" aria-pressed="${vote === 'down'}" class="${vote === 'down' ? 'on' : ''}">👎 Thumbs down</button></div>`;
+}
 const balance = () => core.voucherBalance(store.all('voucher'), store.all('spend'));
 const checkId = (ing) => `${plan().id}:${ing}`;
 // Anything just bought or declared on the shopping list does not need checking again.
@@ -114,7 +139,7 @@ const views = {
           <button data-act="skip" data-i="${i}">Not this week</button>
           <button data-act="veto" data-id="${esc(r.id)}">Children don’t like it</button>
           <select data-act="choose" data-i="${i}" aria-label="Choose another recipe"><option value="">Choose a recipe…</option>${allowed().map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select>`}
-        </div></article>`;
+        </div>${feedbackButtons(r)}</article>`;
     }).join('');
     return `<h2>This week</h2>${seasonCard()}${cards}<p><button class="primary" data-act="go" data-tab="check">Next: check what’s in the house</button></p><h2>Start again</h2>${generator}`;
   },
@@ -192,14 +217,15 @@ const views = {
 
   recipes() {
     const out = vetoed();
+    const votes = ratings();
     const skipped = plan()?.skipped ?? [];
     const own = new Set(store.all('recipe').map((r) => r.id));
     const input = (name, label, extra = '') => `<label>${label}<input name="${name}" value="${esc(draft[name])}" ${extra}></label>`;
     const area = (name, label, rows, extra = '') => `<label>${label}<textarea name="${name}" rows="${rows}" ${extra}>${esc(draft[name])}</textarea></label>`;
     const item = (r) => `<div class="card"><strong>${esc(r.name)}</strong>${r.description ? `<p class="muted recipe-description">${esc(r.description)}</p>` : ''}
-      <div class="muted">${r.diet} · ${core.recipeTimes(r).total} min${own.has(r.id) ? ' · yours' : ''}${skipped.includes(r.id) ? ' · skipped this week' : ''}</div>
-      <div class="row" style="margin-top:6px">${out.includes(r.id) ? `<button data-act="restore" data-id="${esc(r.id)}">Allow again</button>` : `<button data-act="veto" data-id="${esc(r.id)}">Children don’t like it</button>`}
-      ${own.has(r.id) ? `<button data-act="editrecipe" data-id="${esc(r.id)}">Edit</button><button data-act="delrecipe" data-id="${esc(r.id)}">Delete</button>` : ''}</div></div>`;
+      <div class="muted">${r.diet} · ${core.recipeTimes(r).total} min${own.has(r.id) ? ' · yours' : ''}${skipped.includes(r.id) ? ' · skipped this week' : ''}${votes[r.id] === 'down' ? ' · thumbs down' : ''}</div>
+      <div class="row" style="margin-top:6px">${out.includes(r.id) || votes[r.id] === 'down' ? `<button data-act="restore" data-id="${esc(r.id)}">Allow again</button>` : `<button data-act="veto" data-id="${esc(r.id)}">Children don’t like it</button>`}
+      ${own.has(r.id) ? `<button data-act="editrecipe" data-id="${esc(r.id)}">Edit</button><button data-act="delrecipe" data-id="${esc(r.id)}">Delete</button>` : ''}</div>${feedbackButtons(r)}</div>`;
     const sorted = recipes().sort((a, b) => a.name.localeCompare(b.name));
     const hidden = sorted.filter((r) => out.includes(r.id));
     return `<h2>${draft.id ? 'Edit recipe' : 'Add a recipe'}</h2><div class="card"><form data-form="recipe">
@@ -299,13 +325,15 @@ function chart(data, series) {
 
 // ---------- actions ----------
 function generate(start, count) {
-  const old = plan();
-  const chosen = core.pickRecipes(allowed(), count, { month: monthOf(start), stock: stockMap(), recent: old ? old.dinners.map((d) => d.recipeId) : [] });
-  if (!chosen.length) { toast('No recipes available. Allow some again under Recipes.'); return false; }
+  const dinners = core.pickDinners(allowed(), count, {
+    ...scoringOptions(), month: monthOf(start), stock: stockMap(),
+    doubleIds: store.all('doublePreference').map((d) => d.id),
+  });
+  if (!dinners.length) { toast('No recipes available. Allow some again under Recipes.'); return false; }
   for (const c of store.all('check')) store.remove('check', c.id);
   for (const t of store.all('tick')) store.remove('tick', t.id);
-  store.put('plan', 'current', { id: uid(), skipped: [], dinners: chosen.map((r, i) => ({ date: addDays(start, i), recipeId: r.id, cooked: null })) });
-  if (chosen.length < count) toast(`Only ${chosen.length} recipes are available.`);
+  store.put('plan', 'current', { id: uid(), skipped: [], dinners: dinners.map((d, i) => ({ ...d, date: addDays(start, i), cooked: null })) });
+  if (dinners.length < count) toast(`Only ${dinners.length} dinners are available.`);
 }
 
 const savePlan = (changes) => store.put('plan', 'current', { ...plan(), ...changes });
@@ -315,7 +343,16 @@ function suggest(dinners, { exclude = [], double = false, date } = {}) {
   const byId = recipesById();
   const keep = dinners.map((d) => byId[d.recipeId]).filter(Boolean);
   const pool = allowed().filter((r) => !(double && r.noDouble));
-  return core.pickRecipes(pool, 1, { month: monthOf(date), stock: stockMap(), keep, exclude: [...(plan().skipped ?? []), ...exclude] })[0]?.id;
+  return core.pickRecipes(pool, 1, {
+    ...scoringOptions(), month: monthOf(date), stock: stockMap(), keep,
+    exclude: [...(plan().skipped ?? []), ...exclude],
+  })[0]?.id;
+}
+
+function applyDoublePreference(dinners, i, id) {
+  const recipe = recipesById()[id];
+  if (!prefersDouble(id) || recipe?.noDouble || dinners[i].double || dinners[i].leftover) return dinners;
+  return core.setDouble(dinners, i, true).dinners ?? dinners;
 }
 
 function replaceDay(i) {
@@ -323,7 +360,8 @@ function replaceDay(i) {
   const day = p.dinners[i];
   const id = suggest(p.dinners, { exclude: [day.recipeId], double: day.double, date: day.date });
   if (!id) { toast('No other recipe is available.'); return false; }
-  savePlan({ dinners: core.setRecipe(p.dinners, i, id) });
+  const dinners = core.setRecipe(p.dinners, i, id, !recipesById()[id].noDouble);
+  savePlan({ dinners: applyDoublePreference(dinners, i, id) });
   return true;
 }
 
@@ -335,7 +373,9 @@ const actions = {
     const stock = stockMap();
     if (d.cooked) {
       for (const [id, q] of Object.entries(d.cooked)) setStock(id, (stock[id] || 0) + q);
+      if (d.cookScoreId) store.remove('cook', d.cookScoreId);
       d.cooked = null;
+      delete d.cookScoreId;
     } else {
       const used = {};
       for (const [id, q] of Object.entries(core.needs([d], recipesById(), settings()))) {
@@ -343,8 +383,24 @@ const actions = {
         if (take > 0) { used[id] = take; setStock(id, stock[id] - take); }
       }
       d.cooked = used;
+      d.cookScoreId = uid();
+      store.put('cook', d.cookScoreId, { id: d.cookScoreId, recipeId: d.recipeId, at: Date.now() });
+      if (d.double) store.put('doublePreference', d.recipeId, { id: d.recipeId });
     }
     store.put('plan', 'current', p);
+  },
+  feedback(el) {
+    const { id, vote } = el.dataset;
+    if (store.get('rating', id)?.vote === vote) return;
+    store.put('rating', id, { id, vote });
+    if (vote === 'down') {
+      let stuck = false;
+      for (let i = 0; i < (plan()?.dinners.length ?? 0); i++) {
+        const d = plan().dinners[i];
+        if (d.recipeId === id && !d.cooked && !d.leftover) stuck = !replaceDay(i) || stuck;
+      }
+      toast(stuck ? 'Thumbs down saved, but this week has no replacement available.' : 'This recipe won’t be suggested again.');
+    } else toast('Thumbs up saved.');
   },
   swap: (el) => { replaceDay(Number(el.dataset.i)); },
   skip(el) {
@@ -369,7 +425,10 @@ const actions = {
     store.put('extra', id, { id, name, shop: 'market', done: false });
     toast(`${name} added to the market list.`);
   },
-  restore: (el) => store.remove('veto', el.dataset.id),
+  restore(el) {
+    store.remove('veto', el.dataset.id);
+    if (store.get('rating', el.dataset.id)?.vote === 'down') store.remove('rating', el.dataset.id);
+  },
   double(el) {
     const i = Number(el.dataset.i);
     const p = plan();
@@ -380,7 +439,8 @@ const actions = {
   choose(el) {
     if (!el.value) return;
     const i = Number(el.dataset.i);
-    savePlan({ dinners: core.setRecipe(plan().dinners, i, el.value, !recipesById()[el.value].noDouble) });
+    const dinners = core.setRecipe(plan().dinners, i, el.value, !recipesById()[el.value].noDouble);
+    savePlan({ dinners: applyDoublePreference(dinners, i, el.value) });
   },
   check(el) {
     const { id, status } = el.dataset;

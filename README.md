@@ -5,6 +5,7 @@ Weekly vegetarian and vegan meal planning, pantry stock, two shopping lists (mar
 ## The weekly routine
 1. **Week**: choose the first dinner date and generate. For each dinner you can:
    - **Cook double**: the next day becomes leftovers, and the shopping lists use double quantities.
+     After a double batch is marked cooked, that recipe will default to a double batch in later plans.
    - **Not this week**: replaced now, and can come back another week.
    - **Children don't like it**: never suggested again, until you allow it under Recipes.
    - **Swap** or choose a recipe yourself.
@@ -12,6 +13,7 @@ Weekly vegetarian and vegan meal planning, pantry stock, two shopping lists (mar
 3. **Shopping**: use the market and supermarket lists. Tick items, then "Put ticked items into stock".
 4. **Spend**: record what each shop cost and how much was paid with vouchers.
 5. During the week, tap **Mark as cooked** so ingredients are taken out of stock.
+6. Give recipes a thumbs up or down at the bottom of their cards. Cooked recipes and one-time thumbs-up ratings are favoured in later plans; thumbs-down recipes are excluded until allowed again under Recipes.
 
 First time only: enter what is already at home under **Pantry**.
 
