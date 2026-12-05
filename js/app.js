@@ -57,6 +57,7 @@ function scoringOptions() {
     thumbsUp: store.all('rating').filter((r) => r.vote === 'up').map((r) => r.id),
     recent: [...new Set([
       ...(plan()?.dinners.map((d) => d.recipeId) ?? []),
+      ...(plan()?.overflow?.map((d) => d.recipeId) ?? []),
       ...cooks.filter((c) => c.at >= cutoff).map((c) => c.recipeId),
     ])],
   };
@@ -332,7 +333,7 @@ function generate(start, count) {
   if (!dinners.length) { toast('No recipes available. Allow some again under Recipes.'); return false; }
   for (const c of store.all('check')) store.remove('check', c.id);
   for (const t of store.all('tick')) store.remove('tick', t.id);
-  store.put('plan', 'current', { id: uid(), skipped: [], dinners: dinners.map((d, i) => ({ ...d, date: addDays(start, i), cooked: null })) });
+  store.put('plan', 'current', { id: uid(), skipped: [], overflow: [], dinners: dinners.map((d, i) => ({ ...d, date: addDays(start, i), cooked: null })) });
   if (dinners.length < count) toast(`Only ${dinners.length} dinners are available.`);
 }
 
@@ -341,7 +342,7 @@ const savePlan = (changes) => store.put('plan', 'current', { ...plan(), ...chang
 /** A suitable recipe that is not already in the week, vetoed or skipped. */
 function suggest(dinners, { exclude = [], double = false, date } = {}) {
   const byId = recipesById();
-  const keep = dinners.map((d) => byId[d.recipeId]).filter(Boolean);
+  const keep = [...dinners, ...(plan()?.overflow ?? [])].map((d) => byId[d.recipeId]).filter(Boolean);
   const pool = allowed().filter((r) => !(double && r.noDouble));
   return core.pickRecipes(pool, 1, {
     ...scoringOptions(), month: monthOf(date), stock: stockMap(), keep,
@@ -349,10 +350,12 @@ function suggest(dinners, { exclude = [], double = false, date } = {}) {
   })[0]?.id;
 }
 
-function applyDoublePreference(dinners, i, id) {
+function applyDoublePreference(dinners, overflow, i, id) {
   const recipe = recipesById()[id];
-  if (!prefersDouble(id) || recipe?.noDouble || dinners[i].double || dinners[i].leftover) return dinners;
-  return core.setDouble(dinners, i, true).dinners ?? dinners;
+  if (!prefersDouble(id) || recipe?.noDouble || dinners[i].double || dinners[i].leftover || i === dinners.length - 1) {
+    return { dinners, overflow };
+  }
+  return core.setDouble(dinners, i, true, () => null, overflow);
 }
 
 function replaceDay(i) {
@@ -360,8 +363,11 @@ function replaceDay(i) {
   const day = p.dinners[i];
   const id = suggest(p.dinners, { exclude: [day.recipeId], double: day.double, date: day.date });
   if (!id) { toast('No other recipe is available.'); return false; }
-  const dinners = core.setRecipe(p.dinners, i, id, !recipesById()[id].noDouble);
-  savePlan({ dinners: applyDoublePreference(dinners, i, id) });
+  const replacement = core.setRecipe(p.dinners, i, id, !recipesById()[id].noDouble, p.overflow ?? []);
+  if (replacement.error) { toast(replacement.error); return false; }
+  const result = applyDoublePreference(replacement.dinners, replacement.overflow, i, id);
+  savePlan({ dinners: result.error ? replacement.dinners : result.dinners, overflow: result.error ? replacement.overflow : result.overflow });
+  if (result.error) toast('This recipe’s usual double batch could not be scheduled around cooked dinners.');
   return true;
 }
 
@@ -432,15 +438,19 @@ const actions = {
   double(el) {
     const i = Number(el.dataset.i);
     const p = plan();
-    const result = core.setDouble(p.dinners, i, !p.dinners[i].double, (list) => suggest(list, { date: p.dinners[i].date }));
+    const result = core.setDouble(p.dinners, i, !p.dinners[i].double, (list) => suggest(list, { date: p.dinners[i].date }), p.overflow ?? []);
     if (result.error) return toast(result.error);
-    savePlan({ dinners: result.dinners });
+    savePlan({ dinners: result.dinners, overflow: result.overflow });
   },
   choose(el) {
     if (!el.value) return;
     const i = Number(el.dataset.i);
-    const dinners = core.setRecipe(plan().dinners, i, el.value, !recipesById()[el.value].noDouble);
-    savePlan({ dinners: applyDoublePreference(dinners, i, el.value) });
+    const p = plan();
+    const replacement = core.setRecipe(p.dinners, i, el.value, !recipesById()[el.value].noDouble, p.overflow ?? []);
+    if (replacement.error) return toast(replacement.error);
+    const result = applyDoublePreference(replacement.dinners, replacement.overflow, i, el.value);
+    savePlan({ dinners: result.error ? replacement.dinners : result.dinners, overflow: result.error ? replacement.overflow : result.overflow });
+    if (result.error) toast('This recipe’s usual double batch could not be scheduled around cooked dinners.');
   },
   check(el) {
     const { id, status } = el.dataset;

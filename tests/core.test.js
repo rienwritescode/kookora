@@ -68,8 +68,8 @@ test('remembered double portions fill two evenings with a leftover', () => {
   const pair = RECIPES.slice(0, 2).map((r, i) => ({ ...r, id: `test-${i}`, carb: 'same', protein: 'same' }));
   const dinners = core.pickDinners(pair, 3, { doubleIds: ['test-0'], rng: () => 0 });
   assert.deepEqual(dinners, [
-    { recipeId: 'test-0', double: true },
-    { recipeId: 'test-0', leftover: true },
+    { recipeId: 'test-0', double: true, doubleId: 'test-0@0' },
+    { recipeId: 'test-0', leftover: true, doubleFor: 'test-0@0' },
     { recipeId: 'test-1' },
   ]);
 });
@@ -126,18 +126,58 @@ test('two devices sync through a shared backend', async () => {
 
 test('double portions turn the next day into leftovers and can be undone', () => {
   const week = [{ date: '2026-12-31', recipeId: 'mild-dal' }, { date: '2027-01-01', recipeId: 'minestrone' }];
-  const on = core.setDouble(week, 0, true).dinners;
+  const doubled = core.setDouble(week, 0, true);
+  const on = doubled.dinners;
   assert.ok(on[0].double && on[1].leftover);
   assert.equal(core.needs(on, byId, core.DEFAULT_SETTINGS).redlentils, 440);
-  assert.deepEqual(core.setDouble(on, 0, false).dinners.map((d) => d.recipeId), ['mild-dal', 'minestrone']);
+  assert.deepEqual(core.setDouble(on, 0, false, () => null, doubled.overflow).dinners.map((d) => d.recipeId), ['mild-dal', 'minestrone']);
   const swapped = core.setRecipe(on, 0, 'veg-chilli');
-  assert.equal(swapped[1].recipeId, 'veg-chilli');
-  const single = core.setRecipe(on, 0, 'fried-rice', false);
-  assert.ok(!single[0].double && !single[1].leftover);
-  const last = core.setDouble(week, 1, true).dinners;
-  assert.equal(last[2].date, '2027-01-02');
-  assert.equal(core.setDouble(last, 1, false).dinners.length, 2);
+  assert.equal(swapped.dinners[1].recipeId, 'veg-chilli');
+  const single = core.setRecipe(on, 0, 'fried-rice', false, doubled.overflow);
+  assert.ok(!single.dinners[0].double && !single.dinners[1].leftover);
+  const last = core.setDouble(week, 1, true);
+  assert.equal(last.dinners[2].date, '2027-01-02');
+  assert.equal(core.setDouble(last.dinners, 1, false, () => null, last.overflow).dinners.length, 2);
   assert.ok(core.setDouble(on, 1, true).error);
+  const legacy = core.setDouble([
+    { date: '2026-12-31', recipeId: 'mild-dal', double: true },
+    { date: '2027-01-01', recipeId: 'mild-dal', leftover: true, replaced: 'minestrone' },
+  ], 0, false);
+  assert.deepEqual(legacy.dinners.map((d) => d.recipeId), ['mild-dal', 'minestrone']);
+  const legacyEnd = core.setDouble([
+    { date: '2026-12-31', recipeId: 'mild-dal' },
+    { date: '2027-01-01', recipeId: 'minestrone', double: true },
+    { date: '2027-01-02', recipeId: 'minestrone', leftover: true, added: true },
+  ], 1, false);
+  assert.equal(legacyEnd.dinners.length, 2);
+});
+
+test('adding an earlier double shifts later dinners and undo restores the dropped dinners', () => {
+  const week = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((recipeId, i) => ({
+    date: `2026-12-${String(7 + i).padStart(2, '0')}`, recipeId,
+  }));
+  const tuesday = core.setDouble(week, 1, true);
+  const monday = core.setDouble(tuesday.dinners, 0, true, () => null, tuesday.overflow);
+  assert.equal(monday.dinners.length, 7);
+  assert.deepEqual(monday.dinners.map((d) => d.recipeId), ['a', 'a', 'b', 'b', 'c', 'd', 'e']);
+  assert.deepEqual(monday.dinners.map((d) => d.date), week.map((d) => d.date));
+  assert.ok(monday.dinners[0].double && monday.dinners[1].leftover);
+  assert.ok(monday.dinners[2].double && monday.dinners[3].leftover);
+  assert.deepEqual(monday.overflow.map((d) => d.recipeId), ['f', 'g']);
+
+  const undoMonday = core.setDouble(monday.dinners, 0, false, () => null, monday.overflow);
+  assert.deepEqual(undoMonday.dinners.map((d) => d.recipeId), ['a', 'b', 'b', 'c', 'd', 'e', 'f']);
+  const undoTuesday = core.setDouble(undoMonday.dinners, 1, false, () => null, undoMonday.overflow);
+  assert.deepEqual(undoTuesday.dinners.map((d) => d.recipeId), ['a', 'b', 'c', 'd', 'e', 'f', 'g']);
+  assert.equal(undoTuesday.overflow.length, 0);
+
+  const saturday = core.setDouble(week, 5, true);
+  const mondayAfter = core.setDouble(saturday.dinners, 0, true, () => null, saturday.overflow);
+  const sundayOff = core.setDouble(mondayAfter.dinners, 6, false, () => null, mondayAfter.overflow);
+  assert.ok(!sundayOff.dinners[6].double);
+  assert.deepEqual(sundayOff.overflow.map((d) => d.recipeId), ['g']);
+  const restoreWeek = core.setDouble(sundayOff.dinners, 0, false, () => null, sundayOff.overflow);
+  assert.deepEqual(restoreWeek.dinners.map((d) => d.recipeId), ['a', 'b', 'c', 'd', 'e', 'f', 'g']);
 });
 
 test('typed ingredient lines are understood', () => {

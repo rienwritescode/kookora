@@ -83,8 +83,9 @@ export function pickDinners(recipes, count, { doubleIds = [], keep = [], ...opti
     if (!recipe) break;
     chosen.push(recipe);
     const double = doubleIds.includes(recipe.id) && !recipe.noDouble && dinners.length + 1 < count;
-    dinners.push({ recipeId: recipe.id, ...(double ? { double: true } : {}) });
-    if (double) dinners.push({ recipeId: recipe.id, leftover: true });
+    const doubleId = double ? `${recipe.id}@${dinners.length}` : null;
+    dinners.push({ recipeId: recipe.id, ...(double ? { double: true, doubleId } : {}) });
+    if (double) dinners.push({ recipeId: recipe.id, leftover: true, doubleFor: doubleId });
   }
   return dinners;
 }
@@ -136,44 +137,78 @@ export function monthlyTotals(spends) {
 const NOT_VEGETARIAN = /\b(chicken|beef|pork|ham|bacon|lamb|turkey|sausages?|mince|salami|chorizo|fish|salmon|tuna|cod|prawns?|shrimps?|anchov\w*|gelatine?)\b/i;
 export const looksNonVegetarian = (names) => names.find((n) => NOT_VEGETARIAN.test(n) && !/\b(veggie|vegan|vegetarian|plant)/i.test(n));
 
-const nextDay = (s) => { const d = new Date(`${s}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); };
+const addDays = (s, n) => { const d = new Date(`${s}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const alignDates = (dinners) => dinners.forEach((d, i) => { d.date = addDays(dinners[0].date, i); });
 
 /**
- * Cook double: the following day becomes leftovers. Returns { dinners } or { error }.
- * `pick(dinners)` supplies a recipe id when a leftover day has to be filled again.
+ * Insert a leftovers day and shift later dinners; overflow preserves shifted dinners for undo.
+ * `pick(dinners)` supplies a recipe id if undoing has no shifted dinner to restore.
  */
-export function setDouble(dinners, i, on, pick = () => null) {
+export function setDouble(dinners, i, on, pick = () => null, overflow = []) {
   const list = dinners.map((d) => ({ ...d }));
+  const deferred = [...overflow];
   const day = list[i];
   const next = list[i + 1];
+  if (!day) return { error: 'This dinner is no longer in the plan.' };
   if (day.cooked) return { error: 'This dinner is already marked as cooked.' };
   if (on) {
     if (day.double || day.leftover) return { error: 'This day cannot be doubled.' };
-    if (!next) list.push({ date: nextDay(day.date), recipeId: day.recipeId, leftover: true, added: true, cooked: null });
-    else if (next.cooked || next.double) return { error: 'The next day is already cooked or doubled. Change that day first.' };
-    else list[i + 1] = { date: next.date, recipeId: day.recipeId, leftover: true, replaced: next.recipeId, cooked: null };
-    day.double = true;
-  } else if (day.double) {
-    day.double = false;
-    if (next?.leftover) {
-      if (next.added && i + 2 === list.length) list.pop();
-      else {
-        const recipeId = next.replaced || pick(list);
-        if (!recipeId) return { error: 'No other recipe is available for the next day.' };
-        list[i + 1] = { date: next.date, recipeId, cooked: null };
-      }
+    if (!next) {
+      const doubleId = day.doubleId ?? `${day.recipeId}@${day.date}`;
+      day.double = true;
+      day.doubleId = doubleId;
+      list.push({ date: addDays(day.date, 1), recipeId: day.recipeId, leftover: true, doubleFor: doubleId, added: true, cooked: null });
+      return { dinners: list, overflow: deferred };
     }
+    if (list.slice(i + 1).some((d) => d.cooked)) return { error: 'A later dinner is already marked as cooked. Change that day first.' };
+    const doubleId = day.doubleId ?? `${day.recipeId}@${day.date}`;
+    day.double = true;
+    day.doubleId = doubleId;
+    list.splice(i + 1, 0, { date: next.date, recipeId: day.recipeId, leftover: true, doubleFor: doubleId, cooked: null });
+    deferred.unshift(list.pop());
+    alignDates(list);
+  } else if (day.double) {
+    if (list.slice(i + 1).some((d) => d.cooked)) return { error: 'A later dinner is already marked as cooked. Change that day first.' };
+    day.double = false;
+    const matchesDouble = (d) => d.leftover && (day.doubleId ? d.doubleFor === day.doubleId : d.recipeId === day.recipeId);
+    const visibleLeftover = next && matchesDouble(next);
+    if (visibleLeftover) {
+      list.splice(i + 1, 1);
+      if (!next.added) {
+        const restored = deferred.shift();
+        if (restored) list.push(restored);
+        else if (next.replaced) list.push({ date: next.date, recipeId: next.replaced, cooked: null });
+        else {
+          const recipeId = pick(list);
+          if (!recipeId) return { error: 'No other recipe is available for the final day.' };
+          list.push({ date: next.date, recipeId, cooked: null });
+        }
+      }
+      alignDates(list);
+    } else {
+      const hiddenIndex = deferred.findIndex(matchesDouble);
+      if (hiddenIndex < 0) return { error: 'The matching leftovers could not be found in this plan.' };
+      deferred.splice(hiddenIndex, 1);
+    }
+    delete day.doubleId;
   }
-  return { dinners: list };
+  return { dinners: list, overflow: deferred };
 }
 
-/** Put another recipe on day i, keeping its leftover day in step. */
-export function setRecipe(dinners, i, recipeId, canDouble = true) {
+/** Put another recipe on day i, preserving its shifted leftovers and week overflow. */
+export function setRecipe(dinners, i, recipeId, canDouble = true, overflow = []) {
   let list = dinners.map((d) => ({ ...d }));
-  if (list[i].double && !canDouble) list = setDouble(list, i, false, () => recipeId).dinners ?? list;
+  let deferred = [...overflow];
+  if (!list[i]) return { error: 'This dinner is no longer in the plan.' };
+  if (list[i].double && !canDouble) {
+    const result = setDouble(list, i, false, () => recipeId, deferred);
+    if (result.error) return result;
+    list = result.dinners;
+    deferred = result.overflow;
+  }
   list[i].recipeId = recipeId;
   if (list[i].double && list[i + 1]?.leftover) list[i + 1].recipeId = recipeId;
-  return list;
+  return { dinners: list, overflow: deferred };
 }
 
 // ---------- typing recipes ----------

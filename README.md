@@ -4,7 +4,7 @@ Weekly vegetarian and vegan meal planning, pantry stock, two shopping lists (mar
 
 ## The weekly routine
 1. **Week**: choose the first dinner date and generate. For each dinner you can:
-   - **Cook double**: the next day becomes leftovers, and the shopping lists use double quantities.
+   - **Cook double**: the next day becomes leftovers, later dinners shift forward, and dinners beyond the planned week are restored if you undo. The shopping lists use double quantities.
      After a double batch is marked cooked, that recipe will default to a double batch in later plans.
    - **Not this week**: replaced now, and can come back another week.
    - **Children don't like it**: never suggested again, until you allow it under Recipes.
